@@ -295,6 +295,9 @@ def load_recent(db: sqlite3.Connection, sec: SecClient, after_quarter: str) -> N
         try:
             return accession, day, parse_filing(sec.get(f"{SEC}/Archives/{path}").text, accession, day)
         except (requests.RequestException, ValueError, ET.ParseError) as e:
+            if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                log.info("The SEC no longer has %s", path)
+                return accession, day, []  # nothing to retry
             log.warning("Skipped %s: %s", path, e)
             return accession, day, None
 
@@ -321,7 +324,7 @@ def load_recent(db: sqlite3.Connection, sec: SecClient, after_quarter: str) -> N
 def flag_issues(db: sqlite3.Connection) -> None:
     """Mark buys and sells that should not be counted, saying why."""
     with db:  # some filers enter the total paid for a derivative as its price per share
-        db.execute("UPDATE trades SET value = price WHERE instrument <> 'Stock' AND shares > 1 AND price > 5000 "
+        db.execute("UPDATE trades SET value = price WHERE instrument <> 'Stock' AND shares > 1 AND price > 1000 "
                    f"AND issuer_cik NOT IN {HIGH_PRICED_CIKS} "
                    "AND ((exercise_price > 0 AND price > 20 * exercise_price) OR value > 1e9)")
     df = pd.read_sql("SELECT rowid AS id, * FROM trades WHERE code IN ('P', 'S')", db)

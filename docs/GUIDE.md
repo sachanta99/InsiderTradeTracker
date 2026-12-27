@@ -92,7 +92,7 @@ A buy or sale is **set aside** when:
 | Reported more than 2 years late | |
 | Marked as both a buy and a sale | The type and the acquired/disposed box disagree |
 
-The price, debt and buy-or-sale rules apply to stock only. For derivatives, a price above $5,000 is taken to
+The price, debt and buy-or-sale rules apply to stock only. For derivatives, a price above $1,000 is taken to
 be the total for the trade if it is over 20 times the exercise price, or would make the trade worth over $1 billion.
 **Value** is then set to that price.
 

@@ -11,11 +11,11 @@ Runs on your own Windows computer. The data is free and needs no account.
 
 ## Screenshots
 
-**Trades filed in the last 7 days**
+**Trades filed in the last 12 months**
 
 ![Totals, a chart of insiders buying and selling, and the trades table, with filters on the left](docs/images/overview.png)
 
-**Companies where at least three insiders bought**
+**Companies where at least three insiders bought, over 7 days**
 
 ![Table of companies with the number of insiders buying, the amount bought and their names](docs/images/several-insiders-buying.png)
 
