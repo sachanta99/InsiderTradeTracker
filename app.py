@@ -65,8 +65,8 @@ def database_status() -> tuple[int, str, str]:
     return n, newest or "", oldest or ""
 
 
-def missing_dates() -> str:
-    """Describe the gap between the quarterly history and the newest filings, if one is still loading."""
+def missing_dates(since: str) -> str:
+    """Describe any dates from `since` on that are still loading, between the quarterly history and the newest filings."""
     with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as db:
         quarter, = db.execute("SELECT MAX(quarter) FROM datasets").fetchone()
         first, = db.execute("SELECT MIN(day) FROM index_days").fetchone()
@@ -74,7 +74,7 @@ def missing_dates() -> str:
         return ""
     end = pd.Period(quarter.upper(), freq="Q").end_time.date()
     start = date.fromisoformat(first) if first else date.today()
-    return f"{end + timedelta(days=1)} to {start - timedelta(days=1)}" if (start - end).days > 5 else ""
+    return f"{end + timedelta(days=1)} to {start - timedelta(days=1)}" if (start - end).days > 5 and since < start.isoformat() else ""
 
 
 def update_data() -> None:
@@ -221,12 +221,12 @@ def main() -> None:
         st.info("Choose at least one trade type.")
         return
 
-    gap = missing_dates()
+    days = PERIODS[period]
+    since = (date.today() - timedelta(days=days)).isoformat() if days else ""
+    gap = missing_dates(since)
     if gap:
         st.warning(f"Filings from {gap} are not loaded yet, so totals for that time are too low. "
                    "If no download is running, click **Get new filings** to continue.")
-    days = PERIODS[period]
-    since = (date.today() - timedelta(days=days)).isoformat() if days else ""
     df = load_trades(since, tuple(kinds), tuple(sorted(tickers)), f"{count}-{newest}")
 
     if tickers:
