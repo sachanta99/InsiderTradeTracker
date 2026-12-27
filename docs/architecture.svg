@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Insider Trade Tracker architecture</title>
+  <desc id="d">sec_data.py downloads quarterly files and daily filings from the SEC, cleans them and writes them to insider.db. app.py reads the database and shows it in the browser. Its Get new filings button starts sec_data.py.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#57606a"/></marker>
+  </defs>
+  <rect width="1000" height="400" rx="12" fill="#ffffff"/>
+
+  <!-- Areas -->
+  <rect x="20" y="20" width="230" height="360" rx="12" fill="#f3f4f6"/>
+  <text x="40" y="52" font-size="17" font-weight="600" fill="#57606a">SEC website</text>
+  <rect x="300" y="20" width="680" height="360" rx="12" fill="#eef5fd"/>
+  <text x="320" y="52" font-size="17" font-weight="600" fill="#57606a">Your computer</text>
+
+  <!-- Arrows -->
+  <g fill="none" stroke="#57606a" stroke-width="2">
+    <path d="M235 135H275V185H316" marker-end="url(#a)"/>
+    <path d="M235 265H275V215H316" marker-end="url(#a)"/>
+    <path d="M500 200H556" marker-end="url(#a)"/>
+    <path d="M720 200H776" marker-end="url(#a)"/>
+    <path d="M870 260V325H410V264" stroke-dasharray="6 5" marker-end="url(#a)"/>
+  </g>
+
+  <!-- Boxes -->
+  <g fill="#ffffff" stroke="#8c959f" stroke-width="1.5">
+    <rect x="35" y="90" width="200" height="90" rx="8"/>
+    <rect x="35" y="220" width="200" height="90" rx="8"/>
+    <rect x="320" y="140" width="180" height="120" rx="8" stroke="#257de0" stroke-width="2"/>
+    <path d="M560 156V244C560 253 596 260 640 260S720 253 720 244V156"/>
+    <ellipse cx="640" cy="156" rx="80" ry="16"/>
+    <rect x="780" y="140" width="180" height="120" rx="8" stroke="#257de0" stroke-width="2"/>
+  </g>
+
+  <!-- Text -->
+  <g text-anchor="middle" fill="#1f2328">
+    <g font-size="18" font-weight="600">
+      <text x="135" y="130">Quarterly files</text>
+      <text x="135" y="260">Daily filings</text>
+      <text x="410" y="178">sec_data.py</text>
+      <text x="640" y="204">insider.db</text>
+      <text x="870" y="178">app.py</text>
+    </g>
+    <g font-size="15" fill="#57606a">
+      <text x="135" y="156">Two years of history</text>
+      <text x="135" y="286">Since the last quarter</text>
+      <text x="410" y="206">Downloads, cleans,</text>
+      <text x="410" y="228">sets mistakes aside</text>
+      <text x="640" y="230">SQLite database</text>
+      <text x="870" y="206">Filters and tables</text>
+      <text x="870" y="228">in your browser</text>
+      <text x="528" y="188">writes</text>
+      <text x="748" y="188">reads</text>
+      <text x="640" y="350">“Get new filings” button starts a download</text>
+    </g>
+  </g>
+</svg>

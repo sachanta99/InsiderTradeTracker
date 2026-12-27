@@ -90,25 +90,7 @@ These rules are judgment calls. They can miss a mistake or set aside a genuine t
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    subgraph sec["SEC website"]
-        Q["Quarterly data sets<br/>history"]
-        I["Daily index and filings<br/>since the last quarter"]
-    end
-    subgraph pc["Your computer"]
-        D["sec_data.py<br/>download, clean, set mistakes aside"]
-        DB[("insider.db<br/>SQLite")]
-        A["app.py<br/>filters, totals, chart, tables"]
-        B["Your browser<br/>localhost:8502"]
-    end
-    Q --> D
-    I --> D
-    D -->|writes| DB
-    DB -->|reads only| A
-    A --> B
-    A -.->|"Get new filings starts"| D
-```
+![SEC data flows into sec_data.py, then insider.db, then app.py](architecture.svg)
 
 The app never contacts the SEC itself. It only reads the database, so it keeps working during a download.
 
