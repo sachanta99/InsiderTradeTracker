@@ -25,12 +25,14 @@ PERIODS = {"Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90, "Last 12 mo
 ROLES = ["Officer", "Director", "10% owner", "Other"]
 MONEY = st.column_config.NumberColumn(format="$%,.0f")
 
-TRADE_COLUMNS = ["filing_date", "ticker", "company", "insider", "title", "type", "value", "shares", "price", "trade_date",
-                 "role", "shares_after", "ownership", "planned", "other_filers"]
+TRADE_COLUMNS = ["filing_date", "ticker", "company", "insider", "title", "type", "instrument", "value", "shares", "price",
+                 "trade_date", "exercise_price", "expiration_date", "underlying_shares", "security", "role", "shares_after",
+                 "ownership", "planned", "other_filers"]
+NUMBER_COLUMNS = ["value", "shares", "price", "exercise_price", "underlying_shares", "shares_after"]
 LABELS = {"filing_date": "Filed", "trade_date": "Traded", "shares_after": "Owned after", "ownership": "Held",
-          "planned": "10b5-1 plan", "other_filers": "Joint filers"}
-DATE_COLUMNS = {"filing_date", "trade_date", "first_trade", "last_trade", "last_filed"}
-CHOICE_COLUMNS = {"type", "role", "ownership", "planned"}
+          "expiration_date": "Expires", "planned": "10b5-1 plan", "other_filers": "Joint filers"}
+DATE_COLUMNS = {"filing_date", "trade_date", "first_trade", "last_trade", "last_filed", "expiration_date"}
+CHOICE_COLUMNS = {"type", "instrument", "role", "ownership", "planned"}
 
 st.set_page_config(page_title="Insider Trade Tracker", layout="wide")
 
@@ -45,8 +47,10 @@ def load_trades(since: str, kinds: tuple[str, ...], tickers: tuple[str, ...], ve
             "ORDER BY filing_date DESC, value DESC", db, params=[since, *codes, *tickers])
     df["type"] = df["code"].map(CODES)
     df["issue"] = df["issue"].fillna("")
-    for col in ("filing_date", "trade_date"):
+    for col in ("filing_date", "trade_date", "expiration_date"):
         df[col] = pd.to_datetime(df[col], errors="coerce").dt.date
+    for col in NUMBER_COLUMNS:
+        df[col] = pd.to_numeric(df[col])
     df["planned"] = df["planned"].map({1: "Yes", 0: ""})
     df["link"] = ("https://www.sec.gov/Archives/edgar/data/" + df["issuer_cik"].astype(str) + "/"
                   + df["accession"].str.replace("-", "") + "/" + df["accession"] + "-index.htm")
@@ -141,6 +145,9 @@ def show_trades(df: pd.DataFrame, key: str) -> None:
         column_config={
             "filing_date": "Filed", "trade_date": "Traded", "ticker": "Ticker", "company": "Company",
             "insider": "Insider", "role": "Role", "title": "Title", "type": "Type",
+            "instrument": st.column_config.TextColumn("Instrument", help="Stock, or the kind of option or other derivative"),
+            "exercise_price": st.column_config.NumberColumn("Exercise price", format="$%,.2f"), "expiration_date": "Expires",
+            "underlying_shares": st.column_config.NumberColumn("Underlying shares", format="%,.0f"), "security": "Security",
             "shares": st.column_config.NumberColumn("Shares", format="%,.0f"),
             "price": st.column_config.NumberColumn("Price", format="$%,.2f"),
             "value": st.column_config.NumberColumn("Value", format="$%,.0f"),
@@ -171,12 +178,14 @@ def weekly_chart(df: pd.DataFrame) -> None:
 
 
 def by_group(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
-    buy, sale = df["type"] == "Buy", df["type"] == "Sale"
+    stock = df["instrument"] == "Stock"
+    buy, sale = stock & (df["type"] == "Buy"), stock & (df["type"] == "Sale")
     out = (df.assign(bought=df["value"].where(buy, 0.0), sold=df["value"].where(sale, 0.0),
-                     buys=buy.astype(int), sales=sale.astype(int))
+                     buys=buy.astype(int), sales=sale.astype(int), derivatives=(~stock).astype(int))
            .groupby(keys, as_index=False)
            .agg(insiders=("insider_cik", "nunique"), companies=("issuer_cik", "nunique"), buys=("buys", "sum"),
-                sales=("sales", "sum"), bought=("bought", "sum"), sold=("sold", "sum"), last_filed=("filing_date", "max")))
+                sales=("sales", "sum"), bought=("bought", "sum"), sold=("sold", "sum"),
+                derivatives=("derivatives", "sum"), last_filed=("filing_date", "max")))
     return out.sort_values(["bought", "sold"], ascending=False)
 
 
@@ -193,6 +202,9 @@ def main() -> None:
         kinds = st.multiselect("Trade type", list(dict.fromkeys(CODES.values())), default=["Buy", "Sale"],
                                help="Buys and sales are at a market or agreed price. The other types are mostly pay, "
                                     "taxes and transfers, and say little about an insider's view.")
+        assets = st.multiselect("Instrument", ["Stock", "Options and derivatives"], default=["Stock", "Options and derivatives"],
+                                help="Totals, the chart and 'Several insiders buying' count stock only: buying a put, for "
+                                     "example, is a bet that the price will fall.")
         roles = st.multiselect("Insider's role", ROLES, placeholder="Any role")
         minimum = st.number_input("Minimum value ($)", min_value=0, value=0, step=10_000)
         unplanned = st.checkbox("Hide 10b5-1 plan trades", help="These were scheduled in advance, so they say less about the insider's current view.")
@@ -223,6 +235,8 @@ def main() -> None:
             st.warning(f"No matching trades filed in this period for: {', '.join(sorted(missing))}")
     if company:
         df = df[df["company"].str.contains(company, case=False, regex=False) | df["insider"].str.contains(company, case=False, regex=False)]
+    if len(assets) == 1:
+        df = df[(df["instrument"] == "Stock") == (assets[0] == "Stock")]
     if roles:
         df = df[df["role"].str.contains("|".join(map(re.escape, roles)))]
     if minimum:
@@ -232,17 +246,19 @@ def main() -> None:
     df = filter_columns(df, TRADE_COLUMNS, "page", "Filter by column (applies to the whole page)")
     set_aside, df = df[df["issue"] != ""], df[df["issue"] == ""]
 
-    buys, sales = df[df["type"] == "Buy"], df[df["type"] == "Sale"]
-    for box, (label, value) in zip(st.columns(5), [
-            ("Buys", f"{len(buys):,}"), ("Bought", money(buys["value"].sum())), ("Sales", f"{len(sales):,}"),
-            ("Sold", money(sales["value"].sum())), ("Companies", f"{df['issuer_cik'].nunique():,}")]):
+    stock = df[df["instrument"] == "Stock"]
+    buys, sales = stock[stock["type"] == "Buy"], stock[stock["type"] == "Sale"]
+    for box, (label, value) in zip(st.columns(6), [
+            ("Stock buys", f"{len(buys):,}"), ("Bought", money(buys["value"].sum())), ("Stock sales", f"{len(sales):,}"),
+            ("Sold", money(sales["value"].sum())),
+            ("Derivative trades", f"{len(df) - len(stock):,}"), ("Companies", f"{df['issuer_cik'].nunique():,}")]):
         box.metric(label, value)
 
     if df.empty:
         st.info("No trades match these filters.")
     if len(buys) or len(sales):
-        st.subheader("Insiders buying and selling")
-        weekly_chart(df[df["type"].isin(["Buy", "Sale"])])
+        st.subheader("Insiders buying and selling stock")
+        weekly_chart(stock[stock["type"].isin(["Buy", "Sale"])])
 
     latest, clusters, companies, insiders, problems = st.tabs(
         ["Trades", "Several insiders buying", "By company", "By insider", f"Set aside ({len(set_aside):,})"])
@@ -277,7 +293,7 @@ def main() -> None:
                      width="stretch", column_config={"Bought": MONEY, "Sold": MONEY})
     with problems:
         st.caption("These rows are left out of everything above because they are repeats or contain filing mistakes.")
-        st.dataframe(tidy(set_aside[["issue", "filing_date", "ticker", "company", "insider", "type", "shares", "price", "value", "link"]].head(MAX_ROWS)),
+        st.dataframe(tidy(set_aside[["issue", "filing_date", "ticker", "company", "insider", "type", "instrument", "shares", "price", "value", "link"]].head(MAX_ROWS)),
                      hide_index=True, width="stretch", column_config={
                          "Value": MONEY, "Price": st.column_config.NumberColumn(format="$%,.2f"),
                          "Link": st.column_config.LinkColumn("Filing", display_text="Open")})

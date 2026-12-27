@@ -39,6 +39,20 @@ Only buys and sales are shown at first. The other types are mostly pay, taxes an
 
 Less common codes are listed in `CODES` in `app.py`.
 
+### Options and other derivatives
+
+**Instrument** says whether a trade is in stock or in a derivative: a call or put option, stock option, stock
+unit (such as RSUs), warrant, convertible, forward or swap, or depositary shares. It is worked out from the
+title in the filing, so a few may be in the wrong group; the **Security** column has the original title.
+
+- **Totals, the chart and "Several insiders buying" count stock only.** Buying a put or selling a call is not
+  the same as buying or selling shares. Derivatives are counted separately.
+- Most derivative trades are pay, not bets. To see them, add types such as **Grant or award** and
+  **Option exercise**. For market trades, keep **Buy** and **Sale** and filter Instrument by **Call option** or
+  **Put option**.
+- An option exercise often appears twice: once as the option used up, once as the stock received.
+- **Value** is what was paid or received for the derivative, not the value of the underlying shares.
+
 **10b5-1 plan** means the filing says the trade was scheduled in advance. Older filings had no box for this,
 so a blank does not prove that a trade was unplanned.
 
@@ -78,12 +92,16 @@ A buy or sale is **set aside** when:
 | Reported more than 2 years late | |
 | Marked as both a buy and a sale | The type and the acquired/disposed box disagree |
 
+The price, debt and buy-or-sale rules apply to stock only. For derivatives, a price above $5,000 is taken to
+be the total for the trade if it is over 20 times the exercise price, or would make the trade worth over $1 billion.
+**Value** is then set to that price.
+
 These rules are judgment calls. They can miss a mistake or set aside a genuine trade. To change them, edit
 `flag_issues` in `sec_data.py`; they are applied again on every update.
 
 ## Limits
 
-- Options and other derivative trades are not included.
+- Derivatives that are only held, not traded, are not included.
 - Form 3 (first-time holdings) and Form 144 (planned sales) are not included.
 - Large buys can be share offerings or company deals, not open-market purchases.
 - Filings can contain mistakes that no rule catches. Check the original before relying on a trade.

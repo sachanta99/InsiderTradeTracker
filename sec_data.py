@@ -1,5 +1,6 @@
 """
-Downloads insider trades (SEC Forms 4 and 5) into a local SQLite database.
+Downloads insider trades, including derivatives, from SEC Forms 4 and 5 into a local
+SQLite database.
 
 History comes from the SEC's quarterly insider transaction data sets. Filings
 made since the last quarterly file are read one by one, newest first, using the
@@ -28,6 +29,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
+from itertools import chain
 from pathlib import Path
 
 import pandas as pd
@@ -53,7 +55,9 @@ ESTIMATED_FILINGS = ("0001839544-24-000045",)  # John Hancock GA Senior Loan Tru
 
 COLUMNS = ("accession", "filing_date", "trade_date", "form", "issuer_cik", "company", "ticker",
            "insider_cik", "insider", "other_filers", "role", "title", "security", "code",
-           "acquired", "shares", "price", "value", "shares_after", "ownership", "planned")
+           "acquired", "shares", "price", "value", "shares_after", "ownership", "planned",
+           "instrument", "exercise_price", "expiration_date", "underlying_shares")
+DB_VERSION = 2  # raise this when stored data must be downloaded again
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS filings (accession TEXT PRIMARY KEY, filing_date TEXT);
 CREATE TABLE IF NOT EXISTS datasets (quarter TEXT PRIMARY KEY);
@@ -63,6 +67,19 @@ CREATE INDEX IF NOT EXISTS trades_code_date ON trades (code, filing_date);
 CREATE INDEX IF NOT EXISTS trades_ticker ON trades (ticker);
 CREATE INDEX IF NOT EXISTS trades_match ON trades (issuer_cik, insider_cik, trade_date, code);
 """
+
+
+# Derivatives are grouped by their title, using the first pattern that matches.
+INSTRUMENTS = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ("Put option", r"\bputs?\b"),
+    ("Call option", r"\bcalls?\b"),
+    ("Warrant", r"warrants?\b"),
+    ("Stock option", r"\boptions?\b|right to (?:buy|purchase|acquire)|appreciation|\bSARs?\b"),
+    ("Stock unit", r"restricted|\b[RPD]SUs?\b|phantom|deferred|performance|dividend equivalent|(?:share|stock) (?:units?|equivalents?)\b"),
+    ("Forward or swap", r"forward|swap|futures?\b"),
+    ("Depositary shares", r"depositary|\bAD[SR]s?\b"),
+    ("Convertible", r"convertible|preferred|\bnotes?\b|debenture|exchangeable|\bclass \W*[a-z]\b|\bunits?\b"),
+)]
 
 
 class SecClient:
@@ -113,6 +130,10 @@ def number(raw) -> float | None:
         return None
 
 
+def instrument_type(title: str) -> str:
+    return next((name for name, pattern in INSTRUMENTS if pattern.search(title)), "Other derivative")
+
+
 def is_true(raw: str) -> int:
     return int((raw or "").strip().lower() in ("1", "true"))
 
@@ -125,11 +146,14 @@ def make_trade(filing: dict, owners: list[dict], tx: dict) -> tuple:
     roles = [r for r in ("Officer", "Director", "10% owner", "Other") if any(r in o["roles"] for o in owners)]
     title = next((o["title"] for o in owners if o["title"]), "")
     shares, price = number(tx["shares"]), number(tx["price"])
-    value = shares * price if shares is not None and price else None
+    value = shares * price if shares is not None and price else number(tx.get("total")) or None
+    derivative = "underlying_shares" in tx
     return (filing["accession"], filing["filing_date"], tx["trade_date"], filing["form"], filing["issuer_cik"],
             filing["company"], clean_ticker(filing["ticker"]), owner["cik"], owner["name"], max(0, len(owners) - 1),
             ", ".join(roles), title, tx["security"], tx["code"], tx["acquired"], shares, price or None, value,
-            number(tx["shares_after"]), {"D": "Direct", "I": "Indirect"}.get(tx["ownership"], ""), filing["planned"])
+            number(tx["shares_after"]), {"D": "Direct", "I": "Indirect"}.get(tx["ownership"], ""), filing["planned"],
+            instrument_type(tx["security"]) if derivative else "Stock", number(tx.get("exercise_price")),
+            tx.get("expiration_date", ""), number(tx.get("underlying_shares")))
 
 
 # ── Quarterly data sets ───────────────────────────────────────────────────────
@@ -140,7 +164,10 @@ def unquote(raw: str) -> str:
 
 
 def iso(raw: str) -> str:
-    return datetime.strptime(raw, "%d-%b-%Y").date().isoformat() if raw else ""
+    try:
+        return datetime.strptime(raw, "%d-%b-%Y").date().isoformat()
+    except ValueError:
+        return ""
 
 
 def parse_dataset(content: bytes) -> tuple[list[tuple], list[tuple]]:
@@ -163,14 +190,17 @@ def parse_dataset(content: bytes) -> tuple[list[tuple], list[tuple]]:
                 {"cik": int(r["RPTOWNERCIK"] or 0), "name": unquote(r["RPTOWNERNAME"]), "roles": roles,
                  "title": unquote(r["RPTOWNER_TITLE"])})
         trades = []
-        for r in rows("NONDERIV_TRANS.tsv"):
+        for r in chain(rows("NONDERIV_TRANS.tsv"), rows("DERIV_TRANS.tsv")):
             filing = filings.get(r["ACCESSION_NUMBER"])
+            extra = {"total": r["TRANS_TOTAL_VALUE"], "exercise_price": r["CONV_EXERCISE_PRICE"],
+                     "expiration_date": iso(r["EXPIRATION_DATE"]),
+                     "underlying_shares": r["UNDLYNG_SEC_SHARES"]} if "DERIV_TRANS_SK" in r else {}
             if filing and r["TRANS_CODE"]:
                 trades.append(make_trade(filing, owners.get(filing["accession"], []), {
                     "trade_date": iso(r["TRANS_DATE"]), "security": unquote(r["SECURITY_TITLE"]), "code": r["TRANS_CODE"],
                     "acquired": r["TRANS_ACQUIRED_DISP_CD"], "shares": r["TRANS_SHARES"],
                     "price": r["TRANS_PRICEPERSHARE"], "shares_after": r["SHRS_OWND_FOLWNG_TRANS"],
-                    "ownership": r["DIRECT_INDIRECT_OWNERSHIP"]}))
+                    "ownership": r["DIRECT_INDIRECT_OWNERSHIP"], **extra}))
     return [(f["accession"], f["filing_date"]) for f in filings.values()], trades
 
 
@@ -222,7 +252,12 @@ def parse_filing(text: str, accession: str, filing_date: str) -> list[tuple]:
         owners.append({"cik": int(get(o, "reportingOwnerId/rptOwnerCik") or 0),
                        "name": get(o, "reportingOwnerId/rptOwnerName"), "roles": roles, "title": get(o, rel + "officerTitle")})
     trades = []
-    for t in root.findall("nonDerivativeTable/nonDerivativeTransaction"):
+    for t in root.findall("nonDerivativeTable/nonDerivativeTransaction") + root.findall("derivativeTable/derivativeTransaction"):
+        extra = {"total": get(t, "transactionAmounts/transactionTotalValue/value"),
+                 "exercise_price": get(t, "conversionOrExercisePrice/value"),
+                 "expiration_date": get(t, "expirationDate/value")[:10],
+                 "underlying_shares": get(t, "underlyingSecurity/underlyingSecurityShares/value"),
+                 } if t.tag == "derivativeTransaction" else {}
         code = get(t, "transactionCoding/transactionCode")
         if code:
             amounts = "transactionAmounts/"
@@ -232,7 +267,7 @@ def parse_filing(text: str, accession: str, filing_date: str) -> list[tuple]:
                 "shares": get(t, amounts + "transactionShares/value"),
                 "price": get(t, amounts + "transactionPricePerShare/value"),
                 "shares_after": get(t, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"),
-                "ownership": get(t, "ownershipNature/directOrIndirectOwnership/value")}))
+                "ownership": get(t, "ownershipNature/directOrIndirectOwnership/value"), **extra}))
     return trades
 
 
@@ -285,6 +320,10 @@ def load_recent(db: sqlite3.Connection, sec: SecClient, after_quarter: str) -> N
 
 def flag_issues(db: sqlite3.Connection) -> None:
     """Mark buys and sells that should not be counted, saying why."""
+    with db:  # some filers enter the total paid for a derivative as its price per share
+        db.execute("UPDATE trades SET value = price WHERE instrument <> 'Stock' AND shares > 1 AND price > 5000 "
+                   f"AND issuer_cik NOT IN {HIGH_PRICED_CIKS} "
+                   "AND ((exercise_price > 0 AND price > 20 * exercise_price) OR value > 1e9)")
     df = pd.read_sql("SELECT rowid AS id, * FROM trades WHERE code IN ('P', 'S')", db)
     if df.empty:
         return
@@ -294,28 +333,29 @@ def flag_issues(db: sqlite3.Connection) -> None:
         issue[mask & (issue == "")] = reason
 
     amended = df["form"].str.endswith("/A")
-    key = ["issuer_cik", "insider_cik", "trade_date", "code", "security"]
+    stock = df["instrument"] == "Stock"
+    key = ["issuer_cik", "insider_cik", "trade_date", "code", "instrument", "security"]
     latest = df[amended].groupby(key)["filing_date"].max().rename("amended_on").reset_index()
     amended_on = df[key].merge(latest, on=key, how="left")["amended_on"].fillna("")
     mark((~amended & (amended_on >= df["filing_date"])) | (amended & (amended_on > df["filing_date"])), "replaced by an amendment")
 
     # Related funds often report one trade in separate filings.
-    same = ["issuer_cik", "trade_date", "code", "shares", "price"]
+    same = ["issuer_cik", "trade_date", "code", "instrument", "shares", "price"]
     first = df[issue == ""].groupby(same)["accession"].transform("min").reindex(df.index)
     mark(first.notna() & (first != df["accession"]) & (df["value"] >= 100_000) & ((df["shares"] % 100 != 0) | (df["value"] >= 5_000_000)),
          "same trade reported in another filing")
 
-    median = df.groupby("issuer_cik")["price"].transform("median")
-    count = df.groupby("issuer_cik")["price"].transform("count")
-    mark((df["price"] > 5_000) & ~df["issuer_cik"].isin(HIGH_PRICED_CIKS), "price per share looks wrong")
-    mark((count >= 5) & (df["price"] > 25 * median) & (df["value"] >= 100_000), "price per share looks wrong")
-    mark(df["issuer_cik"].isin(ADS_PRICED_CIKS) & (df["price"] > 0.01), "price per share looks wrong")
+    prices = df["price"].where(stock).groupby(df["issuer_cik"])
+    median, count = prices.transform("median"), prices.transform("count")
+    mark(stock & (df["price"] > 5_000) & ~df["issuer_cik"].isin(HIGH_PRICED_CIKS), "price per share looks wrong")
+    mark(stock & (count >= 5) & (df["price"] > 25 * median) & (df["value"] >= 100_000), "price per share looks wrong")
+    mark(stock & df["issuer_cik"].isin(ADS_PRICED_CIKS) & (df["price"] > 0.01), "price per share looks wrong")
     mark(df["accession"].isin(ESTIMATED_FILINGS), "share count is an estimate")
-    mark(df["security"].str.contains(r"\b(?:notes?|bonds?|debentures?)\b(?!.*\bfund\b)", case=False, na=False), "debt, not shares")
+    mark(stock & df["security"].str.contains(r"\b(?:notes?|bonds?|debentures?)\b(?!.*\bfund\b)", case=False, na=False), "debt, not shares")
     mark(df["trade_date"] > df["filing_date"], "trade date is after the filing date")
     filed = pd.to_datetime(df["filing_date"], errors="coerce")
     mark((filed - pd.to_datetime(df["trade_date"], errors="coerce")).dt.days > 730, "reported more than 2 years late")
-    mark(((df["code"] == "P") & (df["acquired"] == "D")) | ((df["code"] == "S") & (df["acquired"] == "A")),
+    mark(stock & (((df["code"] == "P") & (df["acquired"] == "D")) | ((df["code"] == "S") & (df["acquired"] == "A"))),
          "marked as both a buy and a sale")
 
     changed = issue != df["issue"].fillna("")
@@ -329,7 +369,12 @@ def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH, timeout=60)
     db.execute("PRAGMA journal_mode = WAL")  # lets the app read during an update
+    version, = db.execute("PRAGMA user_version").fetchone()
+    if version < DB_VERSION and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'trades'").fetchone():
+        log.info("The database format has changed, so the data will be downloaded again")
+        db.executescript("DROP TABLE trades; DROP TABLE filings; DROP TABLE datasets; DROP TABLE index_days;")
     db.executescript(SCHEMA)
+    db.execute(f"PRAGMA user_version = {DB_VERSION}")
     return db
 
 

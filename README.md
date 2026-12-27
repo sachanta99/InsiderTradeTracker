@@ -4,6 +4,7 @@ See what company officers, directors and 10% owners are buying and selling, usin
 Runs on your own Windows computer. The data is free and needs no account.
 
 - Filter the whole page by ticker, company, insider, role, value, date or any other column
+- See stock trades, plus options, warrants, stock units and other derivatives
 - Find companies where several insiders are buying
 - Hide sales that were scheduled in advance (10b5-1 plans)
 - Open the original SEC filing for any trade, or download the trades as CSV
